@@ -103,3 +103,23 @@ After **locally raising those constants to 3840×2160** (test only; reverted aft
 | 4K HEVC encode (`hevc_vaapi`, 30 frames) | **Failed / incomplete**: after 19 frames `cedar_va: encode wait timed out after 2000 ms` (`Failed to sync to picture completion`, `rc=251`); partial file contains 19 decodable frames |
 
 Summary: out of the box the shim is limited to 1080p; with the max-size constants raised, A733 handles 4K HEVC decode, 4K H.264 High decode and 4K H.264 encode, while 4K H.264 Baseline decode and 4K HEVC encode still need work.
+
+## Special formats & non-standard resolutions (default shim)
+
+The shim only advertises 8-bit YUV420 (NV12) H.264/HEVC (`VA_RT_FORMAT_YUV420`, `VA_FOURCC_NV12`). Tested with default 1920×1088 cap:
+
+| Test | Result |
+| --- | --- |
+| HEVC Main10 (10-bit 4:2:0) decode | **Not supported**: `Failed setup for format vaapi`, falls back to SW (no `cedar-vad` session) |
+| H.264 High 10 (10-bit) decode | **Not supported**: `Failed setup for format vaapi`, SW fallback |
+| H.264 High 4:2:2 / High 4:4:4 decode | **Not supported**: FFmpeg does not use VA-API, SW fallback (no `cedar-vad` session) |
+| VP9 (Profile 0) decode | **Not supported**: `No support for codec vp9 profile 0`, SW fallback |
+| AV1 (Main) decode | **Not supported**: `No support for codec av1 profile 0` / `platform doesn't support hardware accelerated AV1 decoding`, command fails with `rc=69` |
+| MJPEG decode | **Not supported**: `No support for codec mjpeg profile 192`, SW fallback |
+| H.264 1366×768 decode | **OK**: `session 1376x768 done: fps=93.3 delivered=12 errors=0` (width aligned to 1376) |
+| H.264 1920×1200 / 1080×1920 portrait decode | **Not supported**: exceeds 1088 height cap, SW fallback |
+| 10-bit HEVC / H.264 encode (`p010le`) | **Not supported**: `No usable encoding profile found` (`rc=218`) |
+| H.264 1360×768 encode | **OK**: 30 frames |
+| H.264 1366×768 / 1368×768 / 1376×768 encode | **Failed**: `Failed to sync to picture completion: 24` (`rc=251`) |
+
+Note: CedarX registers MJPEG / VP9 decoder plugins in the daemon log (`libawmjpeg.so`, `libawvp9HwAL.so`), but the VA-API shim only exposes 8-bit NV12 H.264/HEVC profiles, so those formats cannot use hardware through VA-API. Encoding is sensitive to width alignment (1360 works; 1366/1368/1376 fail).
