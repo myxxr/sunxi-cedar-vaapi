@@ -123,3 +123,24 @@ The shim only advertises 8-bit YUV420 (NV12) H.264/HEVC (`VA_RT_FORMAT_YUV420`, 
 | H.264 1366×768 / 1368×768 / 1376×768 encode | **Failed**: `Failed to sync to picture completion: 24` (`rc=251`) |
 
 Note: CedarX registers MJPEG / VP9 decoder plugins in the daemon log (`libawmjpeg.so`, `libawvp9HwAL.so`), but the VA-API shim only exposes 8-bit NV12 H.264/HEVC profiles, so those formats cannot use hardware through VA-API. Encoding is sensitive to width alignment (1360 works; 1366/1368/1376 fail).
+
+## Experimental build (max size raised, ENC_WAIT_MS raised)
+
+To separate shim hard-coded limits from hardware/firmware limits, I temporarily patched `shim/cedar_drv_video.c` (max size to 3840×2160, later 7680×4320 for 8K; `ENC_WAIT_MS` 2000 → 10000), rebuilt and re-tested. Source was restored afterwards.
+
+| Test | Result |
+| --- | --- |
+| 1920×1200 H.264 decode | **OK**: `session 1920x1200 done: fps=60.0 delivered=12 errors=0` |
+| 1080×1920 portrait H.264 decode | **OK**: `session 1088x1920 done: fps=69.3 delivered=12 errors=0` |
+| 2560×1440 H.264 / HEVC decode | **OK**: `fps=37.4` / `fps=56.2`, `errors=0` |
+| 3840×2160 H.264 High / HEVC decode | **OK**: `fps=16.1` / `fps=25.3`, `errors=0` |
+| 4096×2160 (DCI 4K) HEVC decode | **OK** (with max=7680): `session 4096x2160 done: fps=19.3` |
+| 4096×2160 H.264 decode | Decodes some frames (`session 4096x2160`) but ends with `vaSyncSurface timeout` (`rc=251`) |
+| 1920×1200 / 1080×1920 / 2560×1440 H.264 encode | **OK**: 30 frames each, outputs decode cleanly (portrait aligned to 1088×1920) |
+| 2560×1440 HEVC encode | **OK**: 30 frames, decodes cleanly |
+| 3840×2160 H.264 encode | **OK**: 30 frames, High profile, decodes cleanly |
+| 3840×2160 HEVC encode (`ENC_WAIT_MS=10000`) | **OK**: 30 frames, Main profile, decodes cleanly; `wait ve mem sync idle bit too long` errors logged but non-fatal |
+| 7680×4320 (8K) H.264 / HEVC decode | **Failed**: `hardware accelerator failed to decode picture`; **HEVC 8K reproducibly segfaults `cedar-vad`** (daemon exits), currently unusable |
+| 10-bit HEVC / VP9 / AV1 / MJPEG decode | **Still unsupported**: shim only exposes 8-bit NV12 H.264/HEVC profiles; unrelated to resolution cap |
+
+Conclusion: with the shim's hard-coded limits lifted, A733 + libcedarc-dev 1.0.7 handles H.264/HEVC decode and H.264/HEVC encode up to 4K (3840×2160), plus 4096×2160 HEVC decode; 4K HEVC encode succeeds once `ENC_WAIT_MS` is increased from 2 s to 10 s. 8K fails (and can crash the daemon); 10-bit and VP9/AV1/MJPEG remain unreachable through the current shim.
