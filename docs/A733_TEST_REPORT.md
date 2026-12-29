@@ -84,3 +84,22 @@ LIBVA_DRIVER_NAME=cedar LIBVA_DRIVERS_PATH=$PWD/build \
 4. **Vendor library version**: tested with `libcedarc-dev 1.0.7`, newer than the `1.0.5` verified by the author. It builds and runs, but no long-duration stress test was performed.
 5. **One stream-specific decode failure**: `/usr/local/test.mp4` (Constrained Baseline 1080p) fails consistently with `Failed to end picture decode issue: 1` while locally generated 1080p streams succeed. Root cause unknown; may be worth checking with the original file.
 6. **Board state**: the test was non-invasive — no `make install`; `libva-dev` and `vainfo` were installed via apt; test videos and encoded outputs remain in `/home/myxxr/`.
+
+## Higher-resolution tests (1080p / 4K)
+
+The default shim hard-codes a 1920×1088 maximum (`VAConfigAttribMaxPictureWidth/Height` and `VASurfaceAttribMaxWidth/Height` in `shim/cedar_drv_video.c`). Without source changes:
+
+- **1080p H.264 / HEVC decode and encode work** (1080p HEVC decode: `fps=90.5`, `errors=0`; 1080p H.264/HEVC `h264_vaapi`/`hevc_vaapi` encode 60 frames each, outputs decode cleanly).
+- **4K (3840×2160) is rejected by the default build**: decode prints `Hardware does not support image size 3840x2160 (constraints: width 16-1920 height 16-1088)` and FFmpeg falls back to software decoding (no 4K session in `cedar-vad` log); encode fails immediately with `Hardware does not support encoding at size 3840x2160`.
+
+After **locally raising those constants to 3840×2160** (test only; reverted afterwards):
+
+| Test | Result |
+| --- | --- |
+| 4K HEVC decode, 20 frames | **OK**: `rc=0`, `session 3840x2160 done: fps=27.3 aus=30 pics=29 delivered=22 errors=0` |
+| 4K H.264 High profile decode, 20 frames | **OK**: `rc=0`, `session 3840x2160 done: fps=17.7 aus=30 pics=27 delivered=22 errors=0` |
+| 4K H.264 Constrained Baseline decode | **Failed**: `hardware accelerator failed to decode picture` (`rc=69`); similar to the 1080p Constrained Baseline file failure noted above, cause unknown |
+| 4K H.264 encode (`h264_vaapi`, 30 frames) | **OK**: `rc=0`, High 3840×2160 30 frames, output decodes cleanly; `enc session 3840x2160 done: frames=30` |
+| 4K HEVC encode (`hevc_vaapi`, 30 frames) | **Failed / incomplete**: after 19 frames `cedar_va: encode wait timed out after 2000 ms` (`Failed to sync to picture completion`, `rc=251`); partial file contains 19 decodable frames |
+
+Summary: out of the box the shim is limited to 1080p; with the max-size constants raised, A733 handles 4K HEVC decode, 4K H.264 High decode and 4K H.264 encode, while 4K H.264 Baseline decode and 4K HEVC encode still need work.
